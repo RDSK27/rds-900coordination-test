@@ -382,7 +382,7 @@ if('serviceWorker' in navigator){
           <button class="start-btn rank-btn" ontouchend="event.stopPropagation();" onclick="showRanking()" aria-label="Ranking"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="#333333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 13.5v7.5M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 4H4v2a3 3 0 0 0 3 3M17 4h3v2a3 3 0 0 1-3 3"/></svg></button>
         </div>
       </div>
-  <div class="app-ver" style="margin-top:6px;padding-top:0;">v45</div>
+  <div class="app-ver" style="margin-top:6px;padding-top:0;">v46</div>
   <div id="user-name-bar" style="margin-top:8px;">
     <div style="display:flex;width:200px;gap:0;margin:0 auto;">
       <input id="user-ini-input" type="text" maxlength="3" placeholder="INI"
@@ -2412,7 +2412,19 @@ function myTurn(d){   /* {kind, step, team} si a este movil le toca ahora; null 
   if(d.kind==='grp'){ var me=d.pl&&d.pl[M.sid]; if(!me) return null; var R=d.tm[me.t]||{}; return (!R.out && R.active===M.sid && R.step<total(d))?{step:R.step, team:me.t}:null; }
   return (d.active===M.sid && d.step<total(d))?{step:d.step, team:0}:null;
 }
-function ctxOf(d,step,team){ return {kind:d.kind, cfg:d.cfg||{}, set:d.set||{}, step:step, total:total(d), sid:M.sid, n:(d.st&&d.st[M.sid])?d.st[M.sid].n:0, team:team||0, round:d.round}; }
+/* 28-nov: ctx.hits (aciertos ya hechos: hits[n] = turno n-1, {s, rt, pts, x}) y ctx.names (sid -> INI o 'E1') para que el adaptador pueda
+   pintar lo que van haciendo los demas (p. ej. 900: la rejilla de 9 con el resultado de cada ejercicio) */
+function ctxOf(d,step,team){ var nm={}, k; if(d.kind==='grp'){ for(k in (d.pl||{})) nm[k]=d.pl[k].ini||'?'; } else { for(k in (d.st||{})) nm[k]='E'+d.st[k].n; }
+  return {kind:d.kind, cfg:d.cfg||{}, set:d.set||{}, step:step, total:total(d), sid:M.sid, n:(d.st&&d.st[M.sid])?d.st[M.sid].n:0, team:team||0, round:d.round,
+    hits:(d.kind==='grp'?((d.tm&&d.tm[team]&&d.tm[team].hits)||{}):(d.hits||{})), names:nm}; }
+/* 28-nov (Roberto, 900): con MPA.fair el siguiente turno va a quien MENOS turnos lleva (al azar entre ellos, sin repetir seguido): en una vuelta
+   juegan todos antes de que nadie repita; si hay mas jugadores que turnos, alguno se queda sin jugar */
+function nextFair(list, hits, sid){
+  var c={}, k; list.forEach(function(x){ c[x]=0; }); for(k in (hits||{})) if(c[hits[k].s]!=null) c[hits[k].s]++; if(c[sid]!=null) c[sid]++;
+  var o=list.filter(function(x){ return x!==sid; }); if(!o.length) o=list.slice();
+  var mn=Math.min.apply(null, o.map(function(x){ return c[x]; })); o=o.filter(function(x){ return c[x]===mn; });
+  return o[Math.floor(Math.random()*o.length)];
+}
 function play(d){
   view('play');
   var coach=M.role==='coach', P=q('mxPlay'), playing=d.state==='play', tot=total(d), i;
@@ -2466,19 +2478,21 @@ function result(d0, mt, team, res){
       var tot=A().total(r.cfg||{}), u={}, p, o, m;
       if(r.kind==='grp'){
         var R=r.tm&&r.tm[team]; if(!R || R.out || R.active!==sid || R.step!==step0) return null;
-        p='tm.'+team+'.'; u[p+'step']=step0+1; u[p+'prev']=sid; u[p+'hits.'+(step0+1)]={s:sid, at:'__TS__', rt:(res.rt==null?null:Math.round(res.rt)), pts:(res.pts==null?null:res.pts)};
+        p='tm.'+team+'.'; u[p+'step']=step0+1; u[p+'prev']=sid; u[p+'hits.'+(step0+1)]={s:sid, at:'__TS__', rt:(res.rt==null?null:Math.round(res.rt)), pts:(res.pts==null?null:res.pts), x:(res.x==null?null:res.x)};
         if(step0+1>=tot && isPts()){   /* por puntos: este equipo termina y espera; al terminar todos gana el que mas suma (empate: el que antes termino) */
           u[p+'fin']='__TS__';
           var rest=teamsIn(r).filter(function(x){ return x!==team && !r.tm[x].out && !r.tm[x].fin; });
           if(!rest.length){ var best=0, bp=-1, bf=Infinity; teamsIn(r).forEach(function(x){ if(r.tm[x].out) return; var pp=teamPts(r,x)+(x===team?(res.pts||0):0), ff=(x===team)?Infinity:(r.tm[x].fin||Infinity); if(pp>bp || (pp===bp && ff<bf)){ bp=pp; bf=ff; best=x; } }); u.state='end'; u.win=best; u.end={r:'pts', at:'__TS__'}; }
         }
         else if(step0+1>=tot){ u[p+'fin']='__TS__'; u.state='end'; u.win=team; u.end={r:'done', at:'__TS__'}; }
+        else if(A().fair) u[p+'active']=nextFair(members(r,team), R.hits, sid);
         else { m=members(r,team); o=(A().surprise && m.length===2)?m:m.filter(function(x){ return x!==sid; }); if(!o.length) o=m; u[p+'active']=o[Math.floor(Math.random()*o.length)]; }
         return u;
       }
       if(r.active!==sid || r.step!==step0) return null;
-      u.step=step0+1; u.prev=sid; u['hits.'+(step0+1)]={s:sid, at:'__TS__', rt:(res.rt==null?null:Math.round(res.rt)), pts:(res.pts==null?null:res.pts)};
+      u.step=step0+1; u.prev=sid; u['hits.'+(step0+1)]={s:sid, at:'__TS__', rt:(res.rt==null?null:Math.round(res.rt)), pts:(res.pts==null?null:res.pts), x:(res.x==null?null:res.x)};
       if(step0+1>=tot){ u.state='end'; u.end={r:'done', at:'__TS__'}; }
+      else if(A().fair) u.active=nextFair(stations(r), r.hits, sid);
       else { o=(A().surprise && stations(r).length===2)?stations(r):stations(r).filter(function(x){ return x!==sid; }); u.active=o[Math.floor(Math.random()*o.length)]; }
       return u;
     }).catch(function(){ M.busy=false; });
@@ -2629,58 +2643,86 @@ function end(d){
 })();
 </script>
 <script>
-/* ================= MULTI · ADAPTADOR 900 COORDINATION (v1, 2026-11-27) =================
-   Pedido por Roberto: Normal y Extremo. Turno = uno de los 9 ejercicios (en orden: Barra, Circulo, Franja... Cuadrados), dibujado en
-   grande en el movil activo con las funciones de la app (EXS[i].draw). Tocar la pantalla PARA el movimiento y puntua de 0 a 100 con
-   exScore (misma tolerancia y velocidades que Normal/Extremo de la app: EX_MODE_SPEED salvo EX_SLOW). Extremo: el objetivo se ve y
-   cambia de zona tras cada ida y vuelta (randTgt), con el objetivo inicial equilibrado por makePlan (igual para todos los equipos).
-   RESULTADO POR PUNTOS (metric 'pts'): Individual = suma (max 900); Grupos = todos hacen los 9 y gana el que mas suma (decision mia).
-   No hay fallo (como Normal/Extremo de la app). */
+/* ================= MULTI · ADAPTADOR 900 COORDINATION (v2, 2026-11-28) =================
+   Pedido por Roberto: Normal y Extremo. Turno = uno de los 9 ejercicios EN ORDEN (Barra, Circulo, Franja... Cuadrados).
+   v2 (28-nov, Roberto): TODOS los moviles ven la MISMA pantalla que el juego normal: la rejilla 3x3 de los 9 ejercicios (panel negro con
+   borde rojo). Al que le toca, su ejercicio se mueve (marcado en rojo) y los demas quedan sombreados; tocar la pantalla lo PARA y puntua
+   de 0 a 100 con exScore (misma tolerancia y velocidades que la app: EX_MODE_SPEED salvo EX_SLOW). Los ejercicios ya hechos (por
+   cualquiera de la estacion/equipo) se ven parados donde se paro, con su puntuacion y quien lo hizo. Extremo: el objetivo se ve y cambia
+   tras cada ida y vuelta (randTgt), con el objetivo inicial equilibrado por makePlan (igual para todos los equipos).
+   Turnos JUSTOS (fair): juegan todos antes de que nadie repita; con mas de 9 jugadores alguno se queda sin jugar.
+   RESULTADO POR PUNTOS (metric 'pts'): Individual = suma (max 900); Grupos = todos hacen los 9 y gana el que mas suma. No hay fallo. */
 (function(){
-var last=null;   /* ultima puntuacion de este movil, para que se vea mientras espera */
 (function(){ var s=document.createElement('style'); s.textContent=
-  '.c9m{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;touch-action:none;}'
- +'.c9m .c9m-c{position:relative;background:#ececec;border:2px solid #cfcfcf;border-radius:10%;overflow:hidden;}'
- +'.c9m .c9m-c canvas{position:absolute;inset:0;width:100%;height:100%;}'
- +'.c9m .c9m-t{font:800 14px Arial,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#888;text-align:center;}'
- +'.c9m .c9m-s{font:900 64px Arial,sans-serif;color:#111;line-height:1;}.c9m .c9m-s.ok{color:#2DBE2D;}';
+  '.c9m{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;touch-action:none;}'
+ +'.c9m .c9m-t{flex:none;font:800 14px Arial,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:#888;text-align:center;}'
+ +'.c9m .c9m-t b{color:#111;}.c9m .c9m-t.me{color:#b03020;}'
+ +'.c9m .c9m-tot{flex:none;font:900 15px Arial,sans-serif;letter-spacing:.08em;color:#111;}'
+ +'.c9m .c9m-g{flex:none;display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);gap:8px;background:#000;border:4px solid #b03020;padding:10px;border-radius:18px;}'
+ +'.c9m .c9m-c{position:relative;background:#ececec;border-radius:12%;overflow:hidden;border:2px solid #cfcfcf;}'
+ +'.c9m .c9m-c canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block;}'
+ +'.c9m .c9m-c.off canvas{opacity:.28;}.c9m .c9m-c.off{background:#9a9a9a;border-color:#777;}'
+ +'.c9m .c9m-c.now{border:2px dashed #b03020;}'
+ +'.c9m .c9m-c.act{border-color:#b03020;box-shadow:0 0 0 3px #b03020;}'
+ +'.c9m .c9m-c.perfect{border-color:#2DBE2D;}'
+ +'.c9m .c9m-b{position:absolute;left:4px;top:4px;min-width:22px;height:20px;padding:0 5px;border-radius:10px;background:#333;color:#fff;font:800 12px Arial,sans-serif;line-height:20px;text-align:center;}'
+ +'.c9m .c9m-b.ok{background:#2DBE2D;}'
+ +'.c9m .c9m-w{position:absolute;right:4px;bottom:3px;font:900 11px Arial,sans-serif;letter-spacing:.06em;color:#555;}';
  document.head.appendChild(s); })();
 function durOf(i){ var ex=EXS[i], base=(ex.dur0!=null)?ex.dur0:ex.dur, mf=(EX_SLOW.indexOf(i)<0)?EX_MODE_SPEED:1, d=Math.round(base/mf); return {dur:d, tol:Math.min((ex.tolMs||EX_TOL_MS)/d, EX_TOL_VIS/ex.len)}; }
 function pAt(ex,dur,ms){ var x=ms/dur; if(ex.cyc) return x-Math.floor(x); var u=x%2; return u<=1?u:2-u; }
+var lastDraw=null;   /* para redibujar al girar/cambiar el tamano */
+/* pinta la rejilla 3x3: hechos = parados con su puntuacion y quien; pendientes = sombreados; act = indice que se mueve en este movil */
+function board(stage, ctx, head, act){
+  var H=ctx.hits||{}, ext=ctx.cfg.mo==='extremo', tot=0, k, h='';
+  for(k in H) tot+=(H[k].pts||0);
+  h='<div class="c9m"><div class="c9m-t'+(act!=null?' me':'')+'">'+head+'</div><div class="c9m-g">';
+  for(k=0;k<EXS.length;k++){
+    var hk=H[k+1], cls=hk?((hk.pts||0)>=100?' perfect':''):(k===act?' act':(k===ctx.step && !ctx.fin && ctx.playing!==false?' now off':' off'));
+    h+='<div class="c9m-c'+cls+'" data-i="'+k+'"><canvas></canvas>'+(hk?'<span class="c9m-b'+((hk.pts||0)>=100?' ok':'')+'">'+(hk.pts||0)+'</span><span class="c9m-w">'+((ctx.names||{})[hk.s]||'')+'</span>':'')+'</div>';
+  }
+  h+='</div><div class="c9m-tot">'+(ctx.kind==='grp'?'Equipo':'Total')+': '+tot+' puntos</div></div>';
+  stage.innerHTML=h;
+  var root=stage.firstChild, g=root.querySelector('.c9m-g'), side=Math.floor(Math.min(root.clientWidth, root.clientHeight-60));
+  side=Math.max(150,side); g.style.width=side+'px'; g.style.height=side+'px';
+  var dpr=Math.min(3,window.devicePixelRatio||1), cells=[].slice.call(g.querySelectorAll('.c9m-c'));
+  var cv=cells.map(function(c){ var r=c.getBoundingClientRect(), W=Math.max(10,Math.round(r.width)), Hh=Math.max(10,Math.round(r.height)), x=c.querySelector('canvas'); x.width=Math.round(W*dpr); x.height=Math.round(Hh*dpr); return {el:c, cv:x, W:W, H:Hh}; });
+  function draw(i,p,t){ var c=cv[i], gg=c.cv.getContext('2d'); gg.setTransform(dpr,0,0,dpr,0,0); gg.clearRect(0,0,c.W,c.H); EXS[i].draw(gg,c.W,c.H,p,t,ext); }
+  for(k=0;k<EXS.length;k++){ var hh=H[k+1], X=hh&&hh.x; if(k===act) continue; draw(k, X?X.p:0, X&&X.t!=null?X.t:ctx.set.t[k]); }
+  return {root:root, draw:draw, cells:cv};
+}
 window.MPA={
-  id:'900coordination', name:'900 Coordination', metric:'pts',
+  id:'900coordination', name:'900 Coordination', metric:'pts', fair:true,
   opts:function(){ return [ {k:'mo', label:'Juego (9 ejercicios)', items:[['normal','Normal'],['extremo','Extremo']], def:'normal'} ]; },
   total:function(){ return EXS.length; },
   modeTxt:function(cfg){ return (cfg.mo==='extremo'?'Extremo':'Normal')+' · 9 ejercicios'; },
-  rules:function(cfg){ return 'Cada turno es un ejercicio: toca la pantalla para parar el movimiento en el objetivo (hasta 100 puntos).'+(cfg.mo==='extremo'?' El objetivo se ve y cambia de sitio.':''); },
+  rules:function(cfg){ return 'Cada turno es un ejercicio de la rejilla: toca la pantalla para pararlo en el objetivo (hasta 100 puntos).'+(cfg.mo==='extremo'?' El objetivo se ve y cambia de sitio.':''); },
   newSet:function(cfg){ return {t:(cfg.mo==='extremo')?makePlan():EXS.map(function(x){ return x.tgt; })}; },
   idle:function(stage,ctx){
-    stage.innerHTML='<div class="c9m"><div class="c9m-t">'+(ctx.fin?'Terminado: esperando a los demás equipos':(ctx.kind==='ind'?'Estación '+(ctx.n||''):'Espera tu turno'))+'</div>'+(last!=null?'<div class="c9m-t">Último</div><div class="c9m-s'+(last>=100?' ok':'')+'">'+last+'</div>':'')+'</div>';
+    var head=ctx.fin?'Terminado: esperando a los demás':(ctx.kind==='ind'?'Estación '+(ctx.n||''):'Espera tu turno')+(ctx.fin?'':' · ejercicio <b>'+Math.min(ctx.step+1,EXS.length)+'</b>');
+    lastDraw=function(){ board(stage,ctx,head,null); }; lastDraw();
   },
   active:function(stage,ctx,done){
-    var i=ctx.step, ex=EXS[i], dt=durOf(i), ext=ctx.cfg.mo==='extremo', tgt=ctx.set.t[i];
-    stage.innerHTML='<div class="c9m"><div class="c9m-t">'+(i+1)+' · '+ex.name+'</div><div class="c9m-c"><canvas></canvas></div><div class="c9m-t">Toca para parar</div></div>';
-    var root=stage.firstChild, box=root.querySelector('.c9m-c'), cv=box.querySelector('canvas'), side=Math.floor(Math.min(root.clientWidth, root.clientHeight-90));
-    side=Math.max(120,side); box.style.width=side+'px'; box.style.height=side+'px';
-    var dpr=Math.min(3,window.devicePixelRatio||1), g=cv.getContext('2d'); cv.width=Math.round(side*dpr); cv.height=Math.round(side*dpr);
-    var t0=performance.now(), leg=0, fin=false, raf=0;
-    function paint(p){ g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,side,side); ex.draw(g,side,side,p,tgt,ext); }
+    var i=ctx.step, ex=EXS[i], dt=durOf(i), ext=ctx.cfg.mo==='extremo', tgt=ctx.set.t[i], fin=false, raf=0, t0=performance.now(), leg=0, p=0, B;
+    function mount(){ B=board(stage,ctx,'Te toca: '+(i+1)+' · '+ex.name,i); B.draw(i,p,tgt); B.root.addEventListener('pointerdown', down, {passive:false}); }
     function loop(){
       if(fin) return; var ms=performance.now()-t0, x=ms/dt.dur;
       if(ext){ var l=Math.floor(x/2); if(l!==leg){ leg=l; tgt=randTgt(i,tgt); } }
-      paint(pAt(ex,dt.dur,ms)); raf=requestAnimationFrame(loop);
+      p=pAt(ex,dt.dur,ms); B.draw(i,p,tgt); raf=requestAnimationFrame(loop);
     }
-    paint(0); raf=requestAnimationFrame(loop);
     function down(e){
       if(e.cancelable) e.preventDefault(); if(fin) return; fin=true; cancelAnimationFrame(raf);
-      var p=pAt(ex,dt.dur,performance.now()-t0), d=Math.abs(p-tgt); if(ex.cyc) d=Math.min(d,1-d);
-      var sc=exScore(d, dt.tol, ex.vk); paint(p); last=sc;
-      root.querySelector('.c9m-t:last-child').innerHTML='<span class="c9m-s'+(sc>=100?' ok':'')+'">'+sc+'</span>';
-      done({ok:true, rt:null, pts:sc});
+      p=pAt(ex,dt.dur,performance.now()-t0); var d=Math.abs(p-tgt); if(ex.cyc) d=Math.min(d,1-d);
+      var sc=exScore(d, dt.tol, ex.vk); B.draw(i,p,tgt);
+      var c=B.cells[i].el; c.classList.remove('act'); if(sc>=100) c.classList.add('perfect');
+      c.insertAdjacentHTML('beforeend','<span class="c9m-b'+(sc>=100?' ok':'')+'">'+sc+'</span>');
+      done({ok:true, rt:null, pts:sc, x:{p:Math.round(p*10000)/10000, t:tgt}});
     }
-    root.addEventListener('pointerdown', down, {passive:false});
-    return function(){ fin=true; cancelAnimationFrame(raf); root.removeEventListener('pointerdown', down); };
-  }
+    lastDraw=function(){ if(B) B.root.removeEventListener('pointerdown', down); mount(); };
+    mount(); raf=requestAnimationFrame(loop);
+    return function(){ fin=true; cancelAnimationFrame(raf); if(B) B.root.removeEventListener('pointerdown', down); };
+  },
+  resize:function(){ if(lastDraw) try{ lastDraw(); }catch(e){} }
 };
 })();
 </script>
