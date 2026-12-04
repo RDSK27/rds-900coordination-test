@@ -1,5 +1,5 @@
 /* RDS 900 Coordination - Service Worker */
-var CACHE = '900coordination-v61';
+var CACHE = '900coordination-v62';
 var ASSETS = [
   './',
   './index.html',
